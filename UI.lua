@@ -15,46 +15,6 @@ local MacLib = {
 	end
 }
 
--- UI signals can resume in the thread that refreshed a control's options.
--- Keep this library's callbacks in UI context without changing Roblox's globals.
-local UIThread = {
-	get = getthreadidentity or get_thread_identity or getidentity or (syn and syn.get_thread_identity),
-	set = setthreadidentity or set_thread_identity or setidentity or (syn and syn.set_thread_identity),
-}
-function UIThread.callback(callback)
-	if type(callback) ~= "function" then return callback end
-	return function(...)
-		local previous, changed
-		if type(UIThread.get) == "function" and type(UIThread.set) == "function" then
-			local ok, identity = pcall(UIThread.get)
-			if ok and type(identity) == "number" then
-				previous = identity
-				if identity ~= 8 then
-					local set, reason = pcall(UIThread.set, 8)
-					if not set then error("UI context unavailable: " .. tostring(reason), 0) end
-					changed = true
-				end
-			end
-		end
-		local result = table.pack(xpcall(callback, function(reason)
-			return debug and type(debug.traceback) == "function" and debug.traceback(tostring(reason), 2) or tostring(reason)
-		end, ...))
-		if changed then
-			local restored, reason = pcall(UIThread.set, previous)
-			if not restored then error("Could not restore UI thread context: " .. tostring(reason), 0) end
-		end
-		if not result[1] then error(result[2], 0) end
-		return table.unpack(result, 2, result.n)
-	end
-end
-
-local nativeTask = task
-local task = setmetatable({
-	spawn = function(callback, ...) return nativeTask.spawn(UIThread.callback(callback), ...) end,
-	defer = function(callback, ...) return nativeTask.defer(UIThread.callback(callback), ...) end,
-	delay = function(seconds, callback, ...) return nativeTask.delay(seconds, UIThread.callback(callback), ...) end,
-}, {__index = nativeTask})
-
 local TweenService = MacLib.GetService("TweenService")
 local RunService = MacLib.GetService("RunService")
 local HttpService = MacLib.GetService("HttpService")
@@ -413,13 +373,13 @@ local function GetGui()
 		task.wait(0.1)
 	end
 
-	newGui:GetPropertyChangedSignal("Parent"):Connect(UIThread.callback(function()
+	newGui:GetPropertyChangedSignal("Parent"):Connect(function()
 		if newGui.Parent == nil and not unloaded then
 			for _, candidate in ipairs(parentCandidates) do
 				if trySetParent(candidate[2]) then break end
 			end
 		end
-	end))
+	end)
 
 	return newGui
 end
@@ -698,9 +658,9 @@ function ThemeEditor.preloadImage(source, isCurrent, callback, parent)
 				end
 			end
 
-			loadedConnection = candidate:GetPropertyChangedSignal("IsLoaded"):Connect(UIThread.callback(function()
+			loadedConnection = candidate:GetPropertyChangedSignal("IsLoaded"):Connect(function()
 				if candidate.IsLoaded then settle(true) end
-			end))
+			end)
 			task.delay(5, function()
 				if active then settle(candidate.IsLoaded) end
 			end)
@@ -943,24 +903,24 @@ function ThemeEditor.motion(state, button, surface, kind, press)
 	button.AutoButtonColor = false
 	if kind then
 		ThemeEditor.bind(state, surface, kind)
-		button.MouseEnter:Connect(UIThread.callback(function()
+		button.MouseEnter:Connect(function()
 			state.hovered[surface] = true
 			ThemeEditor.style(state, surface, kind, true)
-		end))
-		button.MouseLeave:Connect(UIThread.callback(function()
+		end)
+		button.MouseLeave:Connect(function()
 			state.hovered[surface] = nil
 			ThemeEditor.style(state, surface, kind, true)
-		end))
+		end)
 	end
 	if not press then return end
 
 	local scale = Instance.new("UIScale")
 	scale.Parent = surface
-	button.Activated:Connect(UIThread.callback(function()
+	button.Activated:Connect(function()
 		if state.reduceMotion then return end
 		scale.Scale = 0.97
 		Tween(scale, TweenInfo.new(0.18, Enum.EasingStyle.Quart), {Scale = 1}):Play()
-	end))
+	end)
 end
 
 function ThemeEditor.frame(parent, name, radius)
@@ -1208,7 +1168,7 @@ function ThemeEditor.updateWeatherAnimation(state)
 
 	if weather.render then return end
 	local elapsed = 0
-	weather.render = RunService.RenderStepped:Connect(UIThread.callback(function(dt)
+	weather.render = RunService.RenderStepped:Connect(function(dt)
 		elapsed += dt
 		if elapsed < 1 / 30 then return end
 		local step = math.min(elapsed, 0.1)
@@ -1225,7 +1185,7 @@ function ThemeEditor.updateWeatherAnimation(state)
 			local sway = rain and 0 or math.sin(particle.y * 8 + particle.variance * 6.28) * 0.035
 			particle.gui.Position = UDim2.fromScale(particle.x + sway, particle.y)
 		end
-	end))
+	end)
 end
 
 function ThemeEditor.applyWeatherIcon(state, source, report)
@@ -1348,7 +1308,7 @@ function ThemeEditor.addDiscordFooter(state, parent)
 	end
 
 	local status = false
-	button.Activated:Connect(UIThread.callback(function()
+	button.Activated:Connect(function()
 		if status then return end
 		status = true
 		local clipboard = type(setclipboard) == "function" and setclipboard or toclipboard
@@ -1359,7 +1319,7 @@ function ThemeEditor.addDiscordFooter(state, parent)
 			label.Text = "Discord Invite"
 			status = false
 		end)
-	end))
+	end)
 end
 
 function ThemeEditor.resizeDimensions(viewport, origin, scale, startSize, delta)
@@ -1419,7 +1379,7 @@ function ThemeEditor.addResizeGrip(state, base, getViewport, applySize, save)
 		if previous.target then save() end
 	end
 
-	grip.InputBegan:Connect(UIThread.callback(function(input)
+	grip.InputBegan:Connect(function(input)
 		local kind = input.UserInputType
 		if drag or (kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch) then return end
 		local scale = base.BaseUIScale.Scale
@@ -1434,15 +1394,15 @@ function ThemeEditor.addResizeGrip(state, base, getViewport, applySize, save)
 		}
 		state.resizing = true
 		ThemeEditor.updateWeatherAnimation(state)
-	end))
-	local moved = UserInputService.InputChanged:Connect(UIThread.callback(function(input)
+	end)
+	local moved = UserInputService.InputChanged:Connect(function(input)
 		if not drag then return end
 		if drag.touch and input ~= drag.input then return end
 		if not drag.touch and input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
 		drag.pointer = input.Position
-		if not drag.render then drag.render = RunService.RenderStepped:Connect(UIThread.callback(update)) end
-	end))
-	local ended = UserInputService.InputEnded:Connect(UIThread.callback(function(input)
+		if not drag.render then drag.render = RunService.RenderStepped:Connect(update) end
+	end)
+	local ended = UserInputService.InputEnded:Connect(function(input)
 		if not drag then return end
 		if drag.touch and input ~= drag.input then return end
 		if not drag.touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
@@ -1451,15 +1411,15 @@ function ThemeEditor.addResizeGrip(state, base, getViewport, applySize, save)
 			update()
 		end
 		finish()
-	end))
-	base:GetPropertyChangedSignal("Visible"):Connect(UIThread.callback(function()
+	end)
+	base:GetPropertyChangedSignal("Visible"):Connect(function()
 		if not base.Visible then finish() end
-	end))
-	base.Destroying:Connect(UIThread.callback(function()
+	end)
+	base.Destroying:Connect(function()
 		if drag and drag.render then drag.render:Disconnect() end
 		moved:Disconnect()
 		ended:Disconnect()
-	end))
+	end)
 end
 
 function ThemeEditor.dragOverlay(root, widget, save, activate)
@@ -1487,7 +1447,7 @@ function ThemeEditor.dragOverlay(root, widget, save, activate)
 
 	local drag, touchPress
 	local suppressClick = false
-	widget.InputBegan:Connect(UIThread.callback(function(input)
+	widget.InputBegan:Connect(function(input)
 		local kind = input.UserInputType
 		if drag or (kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch) then return end
 		drag = {
@@ -1498,8 +1458,8 @@ function ThemeEditor.dragOverlay(root, widget, save, activate)
 		}
 		touchPress = drag.touch and input or nil
 		suppressClick = false
-	end))
-	local moved = UserInputService.InputChanged:Connect(UIThread.callback(function(input)
+	end)
+	local moved = UserInputService.InputChanged:Connect(function(input)
 		if not drag or not widget.Visible then return end
 		if drag.touch and input ~= drag.input then return end
 		if not drag.touch and input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
@@ -1507,8 +1467,8 @@ function ThemeEditor.dragOverlay(root, widget, save, activate)
 		if not suppressClick and delta.Magnitude < 5 then return end
 		suppressClick = true
 		place(drag.position.X.Offset + delta.X, drag.position.Y.Offset + delta.Y)
-	end))
-	local ended = UserInputService.InputEnded:Connect(UIThread.callback(function(input)
+	end)
+	local ended = UserInputService.InputEnded:Connect(function(input)
 		if not drag then return end
 		if drag.touch and input ~= drag.input then return end
 		if not drag.touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
@@ -1518,23 +1478,23 @@ function ThemeEditor.dragOverlay(root, widget, save, activate)
 		if suppressClick and position ~= start then
 			save(position.X.Offset, position.Y.Offset)
 		end
-	end))
+	end)
 
 	if activate then
-		widget.Activated:Connect(UIThread.callback(function(input)
+		widget.Activated:Connect(function(input)
 			local kind = input.UserInputType
 			if kind == Enum.UserInputType.Touch and input ~= touchPress then return end
 			local pointer = kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch
 			if not pointer or not suppressClick then activate() end
-		end))
+		end)
 	end
-	local changed = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(clamp))
-	widget:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(clamp))
-	widget.Destroying:Connect(UIThread.callback(function()
+	local changed = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(clamp)
+	widget:GetPropertyChangedSignal("AbsoluteSize"):Connect(clamp)
+	widget.Destroying:Connect(function()
 		moved:Disconnect()
 		ended:Disconnect()
 		changed:Disconnect()
-	end))
+	end)
 	task.defer(clamp)
 	return clamp
 end
@@ -1634,8 +1594,8 @@ function ThemeEditor.bind(state, object, kind)
 		local function refresh()
 			ThemeEditor.style(state, object, kind, true)
 		end
-		object.Focused:Connect(UIThread.callback(refresh))
-		object.FocusLost:Connect(UIThread.callback(refresh))
+		object.Focused:Connect(refresh)
+		object.FocusLost:Connect(refresh)
 	end
 end
 
@@ -1696,30 +1656,30 @@ function ThemeEditor.create(base, theme, root)
 		hovered = setmetatable({}, {__mode = "k"}),
 		transitions = setmetatable({}, {__mode = "kv"}),
 	}
-	root.DescendantAdded:Connect(UIThread.callback(function(object)
+	root.DescendantAdded:Connect(function(object)
 		ThemeEditor.trackText(state, object)
-	end))
-	root.DescendantRemoving:Connect(UIThread.callback(function(object)
+	end)
+	root.DescendantRemoving:Connect(function(object)
 		state.styles[object] = nil
 		state.hovered[object] = nil
 		local transition = state.transitions[object]
 		if transition then transition:Cancel() end
 		state.transitions[object] = nil
-	end))
+	end)
 	local function updateWeather()
 		ThemeEditor.updateWeatherAnimation(state)
 	end
-	base:GetPropertyChangedSignal("Visible"):Connect(UIThread.callback(updateWeather))
+	base:GetPropertyChangedSignal("Visible"):Connect(updateWeather)
 	if state.weather.screen then
-		state.weather.screen:GetPropertyChangedSignal("Enabled"):Connect(UIThread.callback(updateWeather))
+		state.weather.screen:GetPropertyChangedSignal("Enabled"):Connect(updateWeather)
 	end
-	base.Destroying:Connect(UIThread.callback(function()
+	base.Destroying:Connect(function()
 		state.weather.disposed = true
 		if state.weather.render then
 			state.weather.render:Disconnect()
 			state.weather.render = nil
 		end
-	end))
+	end)
 	ThemeEditor.updateBackdrop(state, ThemeEditor.makeDraft(theme))
 	ThemeEditor.applyWallpaper(state, theme.wallpaper)
 	ThemeEditor.applyIcon(state, theme.icon)
@@ -2157,12 +2117,12 @@ end]]
 		local cg
 		pcall(function() cg = game:GetService("CoreGui") end)
 		if not cg then return end
-		_autoRejoinConn = cg.DescendantAdded:Connect(UIThread.callback(function(desc)
+		_autoRejoinConn = cg.DescendantAdded:Connect(function(desc)
 			if desc.Name == "ErrorPrompt" and _autoRejoinEnabled then
 				task.wait(0.15)
 				task.spawn(_doRejoin)
 			end
-		end))
+		end)
 	end
 
 	local theme = resolveTheme(Settings)
@@ -2562,27 +2522,27 @@ end]]
 		}):Play()
 	end
 
-	dividerInteract.MouseEnter:Connect(UIThread.callback(function()
+	dividerInteract.MouseEnter:Connect(function()
 		ChangeState("Hover")
-	end))
-	dividerInteract.MouseLeave:Connect(UIThread.callback(function()
+	end)
+	dividerInteract.MouseLeave:Connect(function()
 		ChangeState("Idle")
-	end))
+	end)
 
-	dividerInteract.MouseButton1Down:Connect(UIThread.callback(function()
+	dividerInteract.MouseButton1Down:Connect(function()
 		resizingContent = true
 		initialMouseX = UserInputService:GetMouseLocation().X
 		initialSidebarWidth = sidebar.AbsoluteSize.X
-	end))
+	end)
 
-	UserInputService.InputEnded:Connect(UIThread.callback(function(input)
+	UserInputService.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 and resizingContent then
 			resizingContent = false
 			if appearance.sidebarRatio and appearance.persistUI then appearance.persistUI() end
 		end
-	end))
+	end)
 
-	UserInputService.InputChanged:Connect(UIThread.callback(function(input)
+	UserInputService.InputChanged:Connect(function(input)
 		if resizingContent and input.UserInputType == Enum.UserInputType.MouseMovement then
 			if type(initialMouseX) ~= "number" or type(initialSidebarWidth) ~= "number" then
 				resizingContent = false
@@ -2599,7 +2559,7 @@ end]]
 			sidebar.Size = UDim2.fromScale(ratio, 1)
 			content.Size = UDim2.fromScale(1 - ratio, 1)
 		end
-	end))
+	end)
 
 	local topbar = Instance.new("Frame")
 	topbar.Name = "Topbar"
@@ -2675,12 +2635,12 @@ end]]
 		end
 	end
 
-	interact.MouseEnter:Connect(UIThread.callback(function()
+	interact.MouseEnter:Connect(function()
 		ChangemoveIconState("Hover")
-	end))
-	interact.MouseLeave:Connect(UIThread.callback(function()
+	end)
+	interact.MouseLeave:Connect(function()
 		ChangemoveIconState("Default")
-	end))
+	end)
 
 	do
 		local moveHandle = Settings.DragStyle == 1 and interact or base
@@ -2707,13 +2667,13 @@ end]]
 			drag = {input = input, touch = touch, start = point, position = base.Position}
 		end
 
-		moveHandle.InputBegan:Connect(UIThread.callback(startDrag))
+		moveHandle.InputBegan:Connect(startDrag)
 		if moveHandle ~= base then
-			base.InputBegan:Connect(UIThread.callback(function(input)
+			base.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.Touch then startDrag(input) end
-			end))
+			end)
 		end
-		local moved = UserInputService.InputChanged:Connect(UIThread.callback(function(input)
+		local moved = UserInputService.InputChanged:Connect(function(input)
 			if not drag or appearance.resizing or not base.Visible then return end
 			if drag.touch and input ~= drag.input then return end
 			if not drag.touch and input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
@@ -2722,8 +2682,8 @@ end]]
 			drag.moved = true
 			local start = drag.position
 			base.Position = UDim2.new(start.X.Scale, start.X.Offset + delta.X, start.Y.Scale, start.Y.Offset + delta.Y)
-		end))
-		local ended = UserInputService.InputEnded:Connect(UIThread.callback(function(input)
+		end)
+		local ended = UserInputService.InputEnded:Connect(function(input)
 			if not drag then return end
 			if drag.touch and input ~= drag.input then return end
 			if not drag.touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
@@ -2737,14 +2697,14 @@ end]]
 					if appearance.persistUI then appearance.persistUI() end
 				end)
 			end
-		end))
-		base:GetPropertyChangedSignal("Visible"):Connect(UIThread.callback(function()
+		end)
+		base:GetPropertyChangedSignal("Visible"):Connect(function()
 			if not base.Visible then drag = nil end
-		end))
-		base.Destroying:Connect(UIThread.callback(function()
+		end)
+		base.Destroying:Connect(function()
 			moved:Disconnect()
 			ended:Disconnect()
-		end))
+		end)
 	end
 
 	local currentTab = Instance.new("TextLabel")
@@ -2820,12 +2780,12 @@ end]]
 	searchInput.Size = UDim2.new(1, -33, 1, 0)
 	searchInput.Parent = searchContainer
 	ThemeEditor.bind(appearance, searchInput, "text")
-	searchInput.Focused:Connect(UIThread.callback(function()
+	searchInput.Focused:Connect(function()
 		searchContainerUIStroke.Color = appearance.palette.accent
-	end))
-	searchInput.FocusLost:Connect(UIThread.callback(function()
+	end)
+	searchInput.FocusLost:Connect(function()
 		searchContainerUIStroke.Color = appearance.palette.line
-	end))
+	end)
 
 	local searchResults = Instance.new("Frame")
 	searchResults.Name = "SearchResults"
@@ -2935,17 +2895,17 @@ end]]
 				for _, h in pairs(toFlash) do
 					if h.obj and h.obj.Parent then
 						h.obj.TextTransparency = bright and 0 or h.origTransparency
-						h.obj.TextColor3 = bright and Color3.fromRGB(195, 220, 255) or h.origColor
+						h.obj.TextColor3 = bright and Color3.fromRGB(255, 65, 65) or h.origColor
 					end
 				end
 			end
 
 			task.spawn(function()
-				for _ = 1, 3 do
+				for _ = 1, 5 do
 					setFlash(true)
-					task.wait(0.38)
+					task.wait(0.5)
 					setFlash(false)
-					task.wait(0.38)
+					task.wait(0.5)
 				end
 				if thisFlash == activeFlashId then
 					restoreHighlights()
@@ -3010,23 +2970,23 @@ end]]
 			label.ZIndex = 51
 			label.Parent = btn
 
-			btn.MouseEnter:Connect(UIThread.callback(function()
+			btn.MouseEnter:Connect(function()
 				label.TextTransparency = 0.02
 				btn.BackgroundTransparency = 0.9
-			end))
-			btn.MouseLeave:Connect(UIThread.callback(function()
+			end)
+			btn.MouseLeave:Connect(function()
 				label.TextTransparency = 0.35
 				btn.BackgroundTransparency = 1
-			end))
+			end)
 
 			local clicked = false
-			btn.InputBegan:Connect(UIThread.callback(function(input)
+			btn.InputBegan:Connect(function(input)
 				if clicked then return end
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					clicked = true
 					navigateTo(entry)
 				end
-			end))
+			end)
 
 			btn.Parent = searchResults
 		end
@@ -3036,24 +2996,24 @@ end]]
 
 	local searchFocused = false
 
-	searchInput:GetPropertyChangedSignal("Text"):Connect(UIThread.callback(function()
+	searchInput:GetPropertyChangedSignal("Text"):Connect(function()
 		runSearch(searchInput.Text)
-	end))
+	end)
 
-	searchInput.Focused:Connect(UIThread.callback(function()
+	searchInput.Focused:Connect(function()
 		searchFocused = true
 		if searchInput.Text ~= "" then
 			runSearch(searchInput.Text)
 		end
-	end))
+	end)
 
-	searchInput.FocusLost:Connect(UIThread.callback(function()
+	searchInput.FocusLost:Connect(function()
 		searchFocused = false
 		task.wait(0.18)
 		if not searchFocused then
 			closeResults()
 		end
-	end))
+	end)
 
 	elements.Parent = topbar
 
@@ -3124,17 +3084,17 @@ end]]
 			toggled = false
 		end
 	end
-	globalSettings.MouseEnter:Connect(UIThread.callback(function()
+	globalSettings.MouseEnter:Connect(function()
 		hovering = true
-	end))
-	globalSettings.MouseLeave:Connect(UIThread.callback(function()
+	end)
+	globalSettings.MouseLeave:Connect(function()
 		hovering = false
-	end))
-	UserInputService.InputEnded:Connect(UIThread.callback(function(inp)
+	end)
+	UserInputService.InputEnded:Connect(function(inp)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 and toggled and not hovering then
 			toggle()
 		end
-	end))
+	end)
 
 	local BlurTarget = base
 
@@ -3360,13 +3320,13 @@ end]]
 	UpdateOrientation(true)
 
 	do
-		local render = RunService.RenderStepped:Connect(UIThread.callback(function() UpdateOrientation(false) end))
-		macLib.Destroying:Connect(UIThread.callback(function()
+		local render = RunService.RenderStepped:Connect(function() UpdateOrientation(false) end)
+		macLib.Destroying:Connect(function()
 			render:Disconnect()
 			for _, part in pairs(parts) do part:Destroy() end
 			DepthOfField.Enabled = false
 			DepthOfField.Parent = nil
-		end))
+		end)
 	end
 
 	function WindowFunctions:SetTheme(newTheme, wallpaperReport)
@@ -3501,32 +3461,32 @@ end]]
 			if not State then
 				tweens.checkOut:Play()
 				tweens.nameOut:Play()
-				checkmark:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(function()
+				checkmark:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 					if checkmark.AbsoluteSize.X <= 0 then
 						checkmark.TextTransparency = 1
 					end
-				end))
+				end)
 			else
 				tweens.checkIn:Play()
 				tweens.nameIn:Play()
-				checkmark:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(function()
+				checkmark:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 					if checkmark.AbsoluteSize.X > 0 then
 						checkmark.TextTransparency = 0
 					end
-				end))
+				end)
 			end
 		end
 
 		local toggled = Settings.Default
 		Toggle(toggled)
 
-		globalSetting.MouseButton1Click:Connect(UIThread.callback(_sd(function()
+		globalSetting.MouseButton1Click:Connect(_sd(function()
 			toggled = not toggled
 			Toggle(toggled)
 			if Settings.Callback then
 				Settings.Callback(toggled)
 			end
-		end)))
+		end))
 
 		function GlobalSettingFunctions:UpdateName(NewName)
 			settingName.Text = NewName
@@ -3679,16 +3639,16 @@ end]]
 
 			tabSwitcher.Parent = sectionTabSwitchers
 			ThemeEditor.bind(appearance, tabSwitcher, "navigation")
-			tabSwitcher.MouseEnter:Connect(UIThread.callback(function()
+			tabSwitcher.MouseEnter:Connect(function()
 				if appearance.activeTab ~= tabSwitcher then
 					ThemeEditor.animate(appearance, tabSwitcher, TweenInfo.new(0.12, Enum.EasingStyle.Quad), {BackgroundTransparency = 0.52})
 				end
-			end))
-			tabSwitcher.MouseLeave:Connect(UIThread.callback(function()
+			end)
+			tabSwitcher.MouseLeave:Connect(function()
 				if appearance.activeTab ~= tabSwitcher then
 					ThemeEditor.animate(appearance, tabSwitcher, TweenInfo.new(0.12, Enum.EasingStyle.Quad), {BackgroundTransparency = 1})
 				end
-			end))
+			end)
 
 			local elements1 = Instance.new("Frame")
 			elements1.Name = "Elements"
@@ -3835,7 +3795,7 @@ end]]
 
 			tabContext.scrollFrame = elementsScrolling
 
-			function TabFunctions:Section(Settings, parentSection)
+			function TabFunctions:Section(Settings)
 				Settings = Settings or {}
 				local SectionFunctions = { Settings = Settings }
 				local sectionTitle = tostring(Settings.Name or Settings.Title or "Section")
@@ -3851,9 +3811,7 @@ end]]
 				sectionOuter.ClipsDescendants = true
 				ThemeEditor.bind(appearance, sectionOuter, "panel")
 
-				if parentSection then
-					sectionOuter.Parent = parentSection.content
-				elseif Settings.Side == "Left" then
+				if Settings.Side == "Left" then
 					sectionOuter.Parent = left
 				elseif Settings.Side == "Right" then
 					sectionOuter.Parent = right
@@ -3967,17 +3925,17 @@ end]]
 						if not collapsed and type(Settings.OnExpand) == "function" then Settings.OnExpand() end
 					end
 
-					sectionHeader.MouseEnter:Connect(UIThread.callback(function()
+					sectionHeader.MouseEnter:Connect(function()
 						sectionHeaderTitle.TextTransparency = 0
 						sectionArrow.TextTransparency = 0.15
-					end))
-					sectionHeader.MouseLeave:Connect(UIThread.callback(function()
+					end)
+					sectionHeader.MouseLeave:Connect(function()
 						sectionHeaderTitle.TextTransparency = 0.04
 						sectionArrow.TextTransparency = 0.35
-					end))
-					sectionHeader.MouseButton1Click:Connect(UIThread.callback(function()
+					end)
+					sectionHeader.MouseButton1Click:Connect(function()
 						applyCollapsed(not collapsed, true)
-					end))
+					end)
 
 					function SectionFunctions:SetCollapsed(state)
 						applyCollapsed(state, true)
@@ -4000,16 +3958,6 @@ end]]
 
 				if Settings.ThemePreview then ThemeEditor.createSample(appearance, section) end
 
-				local function revealSection()
-					local ancestor = parentSection and parentSection.reveal and parentSection.reveal() or false
-					local own = revealForSearch and revealForSearch() or false
-					return ancestor or own
-				end
-
-				function SectionFunctions:Section(childSettings)
-					return TabFunctions:Section(childSettings, {content = section, reveal = revealSection})
-				end
-
 				local function registerElement(name, element)
 					if not name or name == "" then return end
 					table.insert(searchRegistry, {
@@ -4018,7 +3966,7 @@ end]]
 						element = element,
 						tabSelectFunc = function() if tabContext.selectFunc then tabContext.selectFunc() end end,
 						scrollFrame = tabContext.scrollFrame,
-						revealFunc = revealSection,
+						revealFunc = revealForSearch,
 					})
 				end
 
@@ -4092,7 +4040,7 @@ end]]
 						end
 					end
 
-					buttonInteract.MouseButton1Click:Connect(UIThread.callback(Callback))
+					buttonInteract.MouseButton1Click:Connect(Callback)
 					function ButtonFunctions:UpdateName(Name)
 						buttonInteract.Text = Name
 					end
@@ -4106,67 +4054,6 @@ end]]
 						MacLib.Options[Flag] = ButtonFunctions
 					end
 					return ButtonFunctions
-				end
-
-				local function bindElementDescription(element, settings)
-				    local description, padding
-				    local function update(text)
-				        text = type(text) == "string" and text or ""
-				        settings.Description = text
-				        local visible = text:find("%S") ~= nil
-				        if visible and not description then
-				            local row = Instance.new("Frame")
-				            row.Name = "ControlRow"
-				            row.BackgroundTransparency = 1
-				            row.BorderSizePixel = 0
-				            row.Size = UDim2.new(1, 0, 0, 38)
-				            row.AutomaticSize = Enum.AutomaticSize.Y
-				            row.LayoutOrder = 0
-				            for _, child in ipairs(element:GetChildren()) do
-				                if child:IsA("GuiObject") then
-				                    child.Parent = row
-				                    if child.Name == "ToggleName" or child.Name == "SliderName" then
-				                        child.AnchorPoint = Vector2.new(0, 0)
-				                        child.Position = UDim2.fromOffset(0, 11)
-				                    elseif child.Name == "Toggle" then
-				                        child.Position = UDim2.new(1, 0, 0, 19)
-				                    elseif child.Name == "SliderElements" then
-				                        child.Size = UDim2.new(1, 0, 0, 38)
-				                    end
-				                end
-				            end
-				            row.Parent = element
-				            local layout = Instance.new("UIListLayout")
-				            layout.FillDirection = Enum.FillDirection.Vertical
-				            layout.SortOrder = Enum.SortOrder.LayoutOrder
-				            layout.Parent = element
-				            padding = Instance.new("UIPadding")
-				            padding.Name = "DescriptionPadding"
-				            padding.Parent = element
-				            description = Instance.new("TextLabel")
-				            description.Name = "ElementDescription"
-				            description.BackgroundTransparency = 1
-				            description.BorderSizePixel = 0
-				            description.FontFace = Font.new(assets.interFont)
-				            description.TextSize = 12
-				            description.TextColor3 = Color3.fromRGB(155, 155, 155)
-				            description.TextTransparency = 0.05
-				            description.TextWrapped = true
-				            description.TextXAlignment = Enum.TextXAlignment.Left
-				            description.TextYAlignment = Enum.TextYAlignment.Top
-				            description.AutomaticSize = Enum.AutomaticSize.Y
-				            description.Size = UDim2.new(1, 0, 0, 0)
-				            description.LayoutOrder = 1
-				            description.Parent = element
-				        end
-				        if description then
-				            description.Text = text
-				            description.Visible = visible
-				            padding.PaddingBottom = UDim.new(0, visible and 6 or 0)
-				        end
-				    end
-				    update(settings.Description)
-				    return update
 				end
 
 				function SectionFunctions:Toggle(Settings, Flag)
@@ -4293,7 +4180,7 @@ end]]
 						NewState(togglebool, ToggleFunctions.Settings.Callback)
 					end
 
-					toggle1.MouseButton1Click:Connect(UIThread.callback(Toggle))
+					toggle1.MouseButton1Click:Connect(Toggle)
 
 					function ToggleFunctions:Toggle()
 						Toggle()
@@ -4311,9 +4198,6 @@ end]]
 					function ToggleFunctions:SetVisibility(State)
 						toggle.Visible = State
 					end
-
-					local updateDescription = bindElementDescription(toggle, ToggleFunctions.Settings)
-					function ToggleFunctions:UpdateDescription(text) updateDescription(text) end
 
 					registerElement(Settings.Name, toggle)
 
@@ -4524,23 +4408,23 @@ end]]
 
 					SetValue(SliderFunctions.Settings.Default, true)
 
-					sliderHead.InputBegan:Connect(UIThread.callback(function(input)
+					sliderHead.InputBegan:Connect(function(input)
 						if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 							dragging = true
 							SetValue(input)
 						end
-					end))
+					end)
 
-					sliderHead.InputEnded:Connect(UIThread.callback(function(input)
+					sliderHead.InputEnded:Connect(function(input)
 						if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 							dragging = false
 							if SliderFunctions.Settings.onInputComplete then
 								SliderFunctions.Settings.onInputComplete(finalValue)
 							end
 						end
-					end))
+					end)
 
-					sliderValue.FocusLost:Connect(UIThread.callback(function(enterPressed)
+					sliderValue.FocusLost:Connect(function(enterPressed)
 						local inputText = sliderValue.Text
 						local value, isPercent = inputText:match("^(%-?%d+%.?%d*)(%%?)$")
 
@@ -4561,13 +4445,13 @@ end]]
 						if SliderFunctions.Settings.onInputComplete then
 							SliderFunctions.Settings.onInputComplete(finalValue)
 						end
-					end))
+					end)
 
-					UserInputService.InputChanged:Connect(UIThread.callback(function(input)
+					UserInputService.InputChanged:Connect(function(input)
 						if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 							SetValue(input)
 						end
-					end))
+					end)
 
 					local function updateSliderBarSize()
 						local padding = sliderElementsUIListLayout.Padding.Offset
@@ -4583,11 +4467,11 @@ end]]
 
 					updateSliderBarSize()
 
-					sliderName:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(updateSliderBarSize))
-					section:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(updateSliderBarSize))
+					sliderName:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateSliderBarSize)
+					section:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateSliderBarSize)
 
 					function SliderFunctions:UpdateName(Name)
-						sliderName.Text = Name
+						sliderName = Name
 					end
 					function SliderFunctions:SetVisibility(State)
 						slider.Visible = State
@@ -4598,9 +4482,6 @@ end]]
 					function SliderFunctions:GetValue()
 						return finalValue
 					end
-
-					local updateDescription = bindElementDescription(slider, SliderFunctions.Settings)
-					function SliderFunctions:UpdateDescription(text) updateDescription(text) end
 
 					registerElement(Settings.Name, slider)
 
@@ -4735,9 +4616,9 @@ end]]
 					end
 
 					checkSize()
-					InputName:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(checkSize))
+					InputName:GetPropertyChangedSignal("AbsoluteSize"):Connect(checkSize)
 
-					InputBox.FocusLost:Connect(UIThread.callback(function()
+					InputBox.FocusLost:Connect(function()
 						local inputText = InputBox.Text
 						local filteredText = AcceptedCharacters(inputText)
 						InputBox.Text = filteredText
@@ -4746,17 +4627,17 @@ end]]
 								InputFunctions.Settings.Callback(filteredText)
 							end
 						end)
-					end))
+					end)
 					InputBox.Text = InputFunctions.Settings.Default or ""
 					InputBox.PlaceholderText = InputFunctions.Settings.Placeholder or ""
 
-					InputBox:GetPropertyChangedSignal("Text"):Connect(UIThread.callback(function()
+					InputBox:GetPropertyChangedSignal("Text"):Connect(function()
 						InputBox.Text = AcceptedCharacters(InputBox.Text)
 						if InputFunctions.Settings.onChanged then
 							InputFunctions.Settings.onChanged(InputBox.Text)
 						end
 						InputFunctions.Text = InputBox.Text
-					end))
+					end)
 
 					function InputFunctions:UpdateName(Name)
 						inputName.Text = Name
@@ -4882,20 +4763,20 @@ end]]
 						binderBox.Text = binded.Name
 					end
 
-					binderBox.Focused:Connect(UIThread.callback(function()
+					binderBox.Focused:Connect(function()
 						focused = true
-					end))
+					end)
 
-					binderBox.FocusLost:Connect(UIThread.callback(function()
+					binderBox.FocusLost:Connect(function()
 						focused = false
-					end))
+					end)
 
-					UserInputService.InputBegan:Connect(UIThread.callback(function(inp)
+					UserInputService.InputBegan:Connect(function(inp)
 						if focused and not isBinding then
 							isBinding = true
 
 							local Event
-							Event = UserInputService.InputBegan:Connect(UIThread.callback(function(input)
+							Event = UserInputService.InputBegan:Connect(function(input)
 								if KeybindFunctions.Settings.Blacklist and (table.find(KeybindFunctions.KeybindFunctions.Settings.Blacklist, input.KeyCode) or table.find(KeybindFunctions.Settings.Blacklist, input.UserInputType)) then
 									binderBox:ReleaseFocus()
 									resetFocusState()
@@ -4917,7 +4798,7 @@ end]]
 								reset = true
 								resetFocusState()
 								Event:Disconnect()
-							end))
+							end)
 						else
 							if not reset and (inp.KeyCode == binded or inp.UserInputType == binded) then
 								if KeybindFunctions.Settings.Callback then
@@ -4930,9 +4811,9 @@ end]]
 								reset = false
 							end
 						end
-					end))
+					end)
 
-					UserInputService.InputEnded:Connect(UIThread.callback(function(inp)
+					UserInputService.InputEnded:Connect(function(inp)
 						if not focused and not isBinding then
 							if inp.KeyCode == binded or inp.UserInputType == binded then
 								if Settings.onBindHeld then
@@ -4940,7 +4821,7 @@ end]]
 								end
 							end
 						end
-					end))
+					end)
 
 					function KeybindFunctions:Bind(Key)
 						binded = Key
@@ -4978,8 +4859,6 @@ end]]
 					local Selected = {}
 					local OptionObjs = {}
 					local dropped = false
-					local selectionRevision = 0
-					local materializeOptions, releaseOptions, materializing
 
 					local dropdown = Instance.new("Frame")
 					dropdown.Name = "Dropdown"
@@ -5090,7 +4969,6 @@ end]]
 
 					local dropdownFrame = Instance.new("ScrollingFrame")
 					dropdownFrame.Name = "DropdownFrame"
-					dropdownFrame.Parent = dropdown
 					dropdownFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 					dropdownFrame.BackgroundTransparency = 1
 					dropdownFrame.BorderSizePixel = 0
@@ -5098,8 +4976,6 @@ end]]
 					dropdownFrame.Position = UDim2.new(0, 0, 0, HEADER_H())
 					dropdownFrame.Size = UDim2.new(1, 0, 1, -HEADER_H())
 					dropdownFrame.Visible = false
-					dropdownFrame.Active = true
-					dropdownFrame.ZIndex = 2
 					dropdownFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
 					dropdownFrame.CanvasSize = UDim2.new()
 					dropdownFrame.ScrollBarThickness = 3
@@ -5110,14 +4986,13 @@ end]]
 
 					local function updateHeaderLayout()
 						local h = HEADER_H()
-						interact.Size = UDim2.new(1, 0, 0, h)
 						dropdownFrame.Position = UDim2.new(0, 0, 0, h)
 						dropdownFrame.Size = UDim2.new(1, 0, 1, -h)
 						if not dropped then
 							dropdown.Size = UDim2.new(1, 0, 0, h)
 						end
 					end
-					dropdownName:GetPropertyChangedSignal("AbsoluteSize"):Connect(UIThread.callback(updateHeaderLayout))
+					dropdownName:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateHeaderLayout)
 					updateHeaderLayout()
 
 					local dropdownFrameUIPadding = Instance.new("UIPadding")
@@ -5192,7 +5067,7 @@ end]]
 
 						for _, v in pairs(dropdownFrame:GetChildren()) do
 							if not v:IsA("UIComponent") and v.Visible then
-								totalHeight += Settings.Lazy and v.Size.Y.Offset or v.AbsoluteSize.Y
+								totalHeight += v.AbsoluteSize.Y
 								visibleCount += 1
 							end
 						end
@@ -5205,11 +5080,11 @@ end]]
 					local function findOption()
 						local searchTerm = searchBox.Text:lower()
 
-						for name, v in pairs(OptionObjs) do
-							local optionText = tostring(name):lower()
+						for _, v in pairs(OptionObjs) do
+							local optionText = v.NameLabel.Text:lower()
 							local isVisible = optionText:find(searchTerm, 1, true) ~= nil
 
-							if v.Button and v.Button.Visible ~= isVisible then
+							if v.Button.Visible ~= isVisible then
 								v.Button.Visible = isVisible
 							end
 						end
@@ -5217,7 +5092,7 @@ end]]
 						dropdown.Size = UDim2.new(1, 0, 0, CalculateDropdownSize())
 					end
 
-					searchBox:GetPropertyChangedSignal("Text"):Connect(UIThread.callback(findOption))
+					searchBox:GetPropertyChangedSignal("Text"):Connect(findOption)
 
 					local uIPadding1 = Instance.new("UIPadding")
 					uIPadding1.Name = "UIPadding"
@@ -5239,40 +5114,73 @@ end]]
 						waitTime = 1
 					}
 
-					local function paintOption(option, selected)
-                        if not option or not option.Button then return end
-                        local checkmark, label = option.Checkmark, option.NameLabel
-                        Tween(checkmark, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
-                            Size = UDim2.new(checkmark.Size.X.Scale, selected and tweensettings.checkSizeIncrease or tweensettings.checkSizeDecrease,
-                                checkmark.Size.Y.Scale, checkmark.Size.Y.Offset)
-                        }):Play()
-                        Tween(label, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
-                            TextTransparency = selected and tweensettings.transparencyIn or tweensettings.transparencyOut
-                        }):Play()
-                        checkmark.TextTransparency = selected and 0 or 1
-                    end
+					local function Toggle(optionName, State)
+						local option = OptionObjs[optionName]
 
-                    local function Toggle(optionName, State)
-                        local option = OptionObjs[optionName]
-                        if not option then return end
-                        if State then
-                            if Settings.Multi then
-                                if not table.find(Selected, optionName) then table.insert(Selected, optionName) end
-                            else
-                                for name, other in pairs(OptionObjs) do
-                                    if name ~= optionName then paintOption(other, false) end
-                                end
-                                Selected = {optionName}
-                            end
-                        else
-                            local index = table.find(Selected, optionName)
-                            if index then table.remove(Selected, index) end
-                        end
-                        paintOption(option, State)
-                        DropdownFunctions.Value = Settings.Multi and table.clone(Selected) or Selected[1]
-                        dropdownName.Text = #Selected > 0 and (Settings.Name .. " • " .. table.concat(Selected, ", ")) or (Settings.Name .. "...")
-                        refreshPreview()
-                    end
+						if not option then return end
+
+						local checkmark = option.Checkmark
+						local optionNameLabel = option.NameLabel
+
+						if State then
+							if DropdownFunctions.Settings.Multi then
+								if not table.find(Selected, optionName) then
+									table.insert(Selected, optionName)
+									DropdownFunctions.Value = Selected
+								end
+							else
+								for name, opt in pairs(OptionObjs) do
+									if name ~= optionName then
+										Tween(opt.Checkmark, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
+											Size = UDim2.new(opt.Checkmark.Size.X.Scale, tweensettings.checkSizeDecrease, opt.Checkmark.Size.Y.Scale, opt.Checkmark.Size.Y.Offset)
+										}):Play()
+										Tween(opt.NameLabel, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
+											TextTransparency = tweensettings.transparencyOut
+										}):Play()
+										opt.Checkmark.TextTransparency = 1
+									end
+								end
+								Selected = {optionName}
+								DropdownFunctions.Value = Selected[1]
+							end
+							Tween(checkmark, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
+								Size = UDim2.new(checkmark.Size.X.Scale, tweensettings.checkSizeIncrease, checkmark.Size.Y.Scale, checkmark.Size.Y.Offset)
+							}):Play()
+							Tween(optionNameLabel, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
+								TextTransparency = tweensettings.transparencyIn
+							}):Play()
+							checkmark.TextTransparency = 0
+						else
+							if DropdownFunctions.Settings.Multi then
+								local idx = table.find(Selected, optionName)
+								if idx then
+									table.remove(Selected, idx)
+								end
+							elseif Selected[1] == optionName then
+								Selected = {}
+								DropdownFunctions.Value = nil
+							end
+							Tween(checkmark, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
+								Size = UDim2.new(checkmark.Size.X.Scale, tweensettings.checkSizeDecrease, checkmark.Size.Y.Scale, checkmark.Size.Y.Offset)
+							}):Play()
+							Tween(optionNameLabel, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
+								TextTransparency = tweensettings.transparencyOut
+							}):Play()
+							checkmark.TextTransparency = 1
+						end
+
+						if Settings.Required and #Selected == 0 and not State then
+							refreshPreview()
+							return
+						end
+
+						if #Selected > 0 then
+							dropdownName.Text = DropdownFunctions.Settings.Name .. " • " .. table.concat(Selected, ", ")
+						else
+							dropdownName.Text = DropdownFunctions.Settings.Name .. "..."
+						end
+						refreshPreview()
+					end
 
 					local db = false
 
@@ -5280,7 +5188,6 @@ end]]
 						if db then return end
 						db = true
 						local isDropdownOpen = not dropped
-						if isDropdownOpen and materializeOptions then materializeOptions() end
 						local targetSize = isDropdownOpen and UDim2.new(1, 0, 0, CalculateDropdownSize()) or UDim2.new(1, 0, 0, HEADER_H())
 
 						local dropTween = Tween(dropdown, TweenInfo.new(0.2, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
@@ -5290,29 +5197,27 @@ end]]
 							Rotation = isDropdownOpen and -90 or 0
 						})
 
-						-- Connect before playing, including when reduced motion finishes immediately.
-						local completed
-						completed = dropTween.Completed:Connect(UIThread.callback(function()
-							if completed then completed:Disconnect() end
-							if not isDropdownOpen then
-                                dropdownFrame.Visible = false
-                                if releaseOptions then releaseOptions() end
-                            end
-							db = false
-						end))
-						dropped = isDropdownOpen
-						if isDropdownOpen then dropdownFrame.Visible = true end
 						dropTween:Play()
 						iconTween:Play()
+
+						if isDropdownOpen then
+							dropdownFrame.Visible = true
+							dropTween.Completed:Connect(function()
+								db = false
+							end)
+						else
+							dropTween.Completed:Connect(function()
+								dropdownFrame.Visible = false
+								db = false
+							end)
+						end
+
+						dropped = isDropdownOpen
 					end
 
-					interact.Activated:Connect(UIThread.callback(ToggleDropdown))
+					interact.MouseButton1Click:Connect(ToggleDropdown)
 
-					local function addOption(i, v, createRow)
-                        local existing = OptionObjs[v]
-                        if existing and (existing.Button or not createRow) then return end
-                        if not existing then OptionObjs[v] = {Index = i} end
-                        if Settings.Lazy and not dropped and not createRow and not materializing then return end
+					local function addOption(i, v)
 						local option = Instance.new("TextButton")
 						option.Name = "Option"
 						option.FontFace = Font.new("rbxasset://fonts/families/SourceSansPro.json")
@@ -5395,7 +5300,6 @@ end]]
 						checkmark.Size = UDim2.fromOffset(-10, 0)
 						checkmark.Parent = option
 
-						option.Visible = tostring(v):lower():find(searchBox.Text:lower(), 1, true) ~= nil
 						option.Parent = dropdownFrame
 
 						dropdownFrame.Parent = dropdown
@@ -5406,13 +5310,43 @@ end]]
 							Checkmark = checkmark
 						}
 
-						Toggle(v, table.find(Selected, v) ~= nil)
+						local tweensettings = {
+							duration = 0.2,
+							easingStyle = Enum.EasingStyle.Quint,
+							transparencyIn = 0.2,
+							transparencyOut = 0.5,
+							checkSizeIncrease = 12,
+							checkSizeDecrease = -optionUIListLayout.Padding.Offset,
+							waitTime = 1
+						}
+						local tweens = {
+							checkIn = Tween(checkmark, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle), {
+								Size = UDim2.new(checkmark.Size.X.Scale, tweensettings.checkSizeIncrease, checkmark.Size.Y.Scale, checkmark.Size.Y.Offset)
+							}),
+							checkOut = Tween(checkmark, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle),{
+								Size = UDim2.new(checkmark.Size.X.Scale, tweensettings.checkSizeDecrease, checkmark.Size.Y.Scale, checkmark.Size.Y.Offset)
+							}),
+							nameIn = Tween(optionName, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle),{
+								TextTransparency = tweensettings.transparencyIn
+							}),
+							nameOut = Tween(optionName, TweenInfo.new(tweensettings.duration, tweensettings.easingStyle),{
+								TextTransparency = tweensettings.transparencyOut
+							})
+						}
 
-						local optionData = OptionObjs[v]
-						local option = optionData.Button
+						local isSelected = false
+						if DropdownFunctions.Settings.Default then
+							if DropdownFunctions.Settings.Multi then
+								isSelected = table.find(DropdownFunctions.Settings.Default, v) and true or false
+							else
+								isSelected = (DropdownFunctions.Settings.Default == i) and true or false
+							end
+						end
+						Toggle(v, isSelected)
 
-						option.Activated:Connect(UIThread.callback(function()
-							if OptionObjs[v] ~= optionData then return end
+						local option = OptionObjs[v].Button
+
+						option.MouseButton1Click:Connect(function()
 							local isSelected = table.find(Selected, v) and true or false
 							local newSelected = not isSelected
 
@@ -5422,68 +5356,28 @@ end]]
 
 							Toggle(v, newSelected)
 
-							selectionRevision = selectionRevision + 1
-							local revision, callback = selectionRevision, Settings.Callback
-							local result = Selected[1]
-							if Settings.Multi then
-								result = {}
-								for _, name in ipairs(Selected) do result[name] = true end
-							end
 							task.spawn(function()
-								if revision == selectionRevision and callback then callback(result) end
+								if DropdownFunctions.Settings.Multi then
+									local Return = {}
+									for _, opt in ipairs(Selected) do
+										Return[opt] = true
+									end
+									if DropdownFunctions.Settings.Callback then
+										DropdownFunctions.Settings.Callback(Return)
+									end
+
+								else
+									if newSelected and DropdownFunctions.Settings.Callback then
+										DropdownFunctions.Settings.Callback(Selected[1] or nil)
+									end
+								end
 							end)
-						end))
+						end)
 
 						if dropped then
 							dropdown.Size = UDim2.new(1, 0, 0, CalculateDropdownSize())
 						end
 					end
-
-                    materializeOptions = function()
-                        if not Settings.Lazy then return end
-                        materializing = true
-                        -- Snapshot metadata because addOption replaces records with live rows.
-                        local pending = {}
-                        for name, data in pairs(OptionObjs) do
-                            if not data.Button then pending[#pending + 1] = {name = name, index = data.Index} end
-                        end
-                        table.sort(pending, function(a, b) return a.index < b.index end)
-                        local sliceAt = os.clock()
-                        for _, data in ipairs(pending) do
-                            local current = OptionObjs[data.name]
-                            if current and not current.Button and current.Index == data.index then
-                                addOption(data.index, data.name, true)
-                            end
-                            if type(task.wait) == "function" and os.clock() - sliceAt >= 0.006 then
-                                task.wait()
-                                sliceAt = os.clock()
-                                if not dropdown.Parent then materializing = false; return end
-                            end
-                        end
-                        local searchTerm = searchBox.Text:lower()
-                        for name, data in pairs(OptionObjs) do
-                            if data.Button then data.Button.Visible = tostring(name):lower():find(searchTerm, 1, true) ~= nil end
-                        end
-                        materializing = false
-                    end
-
-                    releaseOptions = function()
-                        if not Settings.Lazy then return end
-                        local pending, sliceAt = {}, os.clock()
-                        for name, data in pairs(OptionObjs) do
-                            if data.Button then pending[#pending + 1] = {name = name, data = data} end
-                        end
-                        for _, entry in ipairs(pending) do
-                            if OptionObjs[entry.name] == entry.data then
-                                entry.data.Button:Destroy()
-                                OptionObjs[entry.name] = {Index = entry.data.Index}
-                            end
-                            if type(task.wait) == "function" and os.clock() - sliceAt >= 0.006 then
-                                task.wait()
-                                sliceAt = os.clock()
-                            end
-                        end
-                    end
 
 					if DropdownFunctions.Settings.Options then
 						for i, v in pairs(DropdownFunctions.Settings.Options) do
@@ -5497,81 +5391,72 @@ end]]
 					function DropdownFunctions:SetVisibility(State)
 						dropdown.Visible = State
 					end
-					function DropdownFunctions:UpdateSelection(newSelection, silent)
-					    if newSelection == nil then return end
-					    -- Copy before clearing: callers may pass this dropdown's own Value table.
-					    local selectedOptions, seen = {}, {}
-					    local function add(value)
-					        if type(value) == "number" then
-					            for name, data in pairs(OptionObjs) do
-					                if data.Index == value then value = name; break end
-					            end
-					        end
-					        if OptionObjs[value] and not seen[value] then
-					            selectedOptions[#selectedOptions + 1], seen[value] = value, true
-					        end
-					    end
-					    if type(newSelection) == "table" then
-					        for _, value in ipairs(newSelection) do add(value) end
-					        for name, state in pairs(newSelection) do
-					            if type(name) == "string" and state == true then add(name) end
-					        end
-					    else
-					        add(newSelection)
-					    end
-					    if Settings.Required and #selectedOptions == 0 then
-					        for _, name in ipairs(Selected) do add(name) end
-					        if #selectedOptions == 0 then
-					            local first, index
-					            for name, data in pairs(OptionObjs) do
-					                if not index or data.Index < index then first, index = name, data.Index end
-					            end
-					            if first then add(first) end
-					        end
-					    end
-					    if not Settings.Multi and #selectedOptions > 1 then selectedOptions = {selectedOptions[1]} end
-					    selectionRevision = selectionRevision + 1
-					    for name in pairs(OptionObjs) do Toggle(name, false) end
-					    for _, name in ipairs(selectedOptions) do Toggle(name, true) end
-					    DropdownFunctions.Value = Settings.Multi and table.clone(Selected) or Selected[1]
-					    dropdownName.Text = #Selected > 0 and (Settings.Name .. " • " .. table.concat(Selected, ", ")) or (Settings.Name .. "...")
-					    refreshPreview()
-					    if not silent and Settings.Callback then
-					        if Settings.Multi then
-					            local result = {}
-					            for _, name in ipairs(Selected) do result[name] = true end
-					            Settings.Callback(result)
-					        else
-					            Settings.Callback(Selected[1])
-					        end
-					    end
+					function DropdownFunctions:UpdateSelection(newSelection)
+						if not newSelection then return end
+
+						for option, _ in pairs(OptionObjs) do
+							Toggle(option, false)
+						end
+
+						local selectedOptions = {}
+						if type(newSelection) == "number" then
+							for option, data in pairs(OptionObjs) do
+								local isSelected = data.Index == newSelection
+								Toggle(option, isSelected)
+								if isSelected then
+									table.insert(selectedOptions, option)
+								end
+							end
+						elseif type(newSelection) == "string" then
+							for option, data in pairs(OptionObjs) do
+								local isSelected = option == newSelection
+								Toggle(option, isSelected)
+								if isSelected then
+									table.insert(selectedOptions, option)
+								end
+							end
+						elseif type(newSelection) == "table" then
+							for option, _ in pairs(OptionObjs) do
+								local isSelected = table.find(newSelection, option) ~= nil
+								Toggle(option, isSelected)
+								if isSelected then
+									table.insert(selectedOptions, option)
+								end
+							end
+						end
+
+						if #selectedOptions > 0 then
+							dropdownName.Text = DropdownFunctions.Settings.Name .. " • " .. table.concat(selectedOptions, ", ")
+						else
+							dropdownName.Text = DropdownFunctions.Settings.Name .. "..."
+						end
+
+						if DropdownFunctions.Settings.Callback then
+							if DropdownFunctions.Settings.Multi then
+								local Return = {}
+								for _, opt in ipairs(selectedOptions) do
+									Return[opt] = true
+								end
+								DropdownFunctions.Settings.Callback(Return)
+							else
+								DropdownFunctions.Settings.Callback(selectedOptions[1] or nil)
+							end
+						end
 					end
 					function DropdownFunctions:InsertOptions(newOptions)
 						if not newOptions then return end
-						local nextIndex = 0
-						for _, data in pairs(OptionObjs) do nextIndex = math.max(nextIndex, data.Index) end
-						for _, value in pairs(newOptions) do
-							if not OptionObjs[value] then
-								nextIndex = nextIndex + 1
-								addOption(nextIndex, value)
-							end
+						DropdownFunctions.Settings.Options = newOptions
+						for i, v in pairs(newOptions) do
+							addOption(i, v)
 						end
-						local options = {}
-						for name, data in pairs(OptionObjs) do options[#options + 1] = {name = name, index = data.Index} end
-						table.sort(options, function(a,b) return a.index < b.index end)
-						DropdownFunctions.Settings.Options = {}
-						for _, option in ipairs(options) do table.insert(DropdownFunctions.Settings.Options, option.name) end
 					end
 					function DropdownFunctions:ClearOptions()
-						selectionRevision = selectionRevision + 1
 						for _, optionData in pairs(OptionObjs) do
-							if optionData.Button then optionData.Button:Destroy() end
+							optionData.Button:Destroy()
 						end
 						OptionObjs = {}
 						Selected = {}
-						DropdownFunctions.Settings.Options = {}
-						DropdownFunctions.Value = Settings.Multi and {} or nil
-						dropdownName.Text = Settings.Name .. "..."
+						DropdownFunctions.Value = nil
 						refreshPreview()
 
 						if dropped then
@@ -5601,13 +5486,11 @@ end]]
 									end
 								end
 
-								if optionData.Button then optionData.Button:Destroy() end
+								optionData.Button:Destroy()
 
 								OptionObjs[optionName] = nil
 							end
 						end
-
-						self:UpdateSelection(Selected, true)
 
 						if dropped then
 							dropdown.Size = UDim2.new(1, 0, 0, CalculateDropdownSize())
@@ -5618,19 +5501,12 @@ end]]
 						return OptionObjs[optionName] ~= nil
 					end
 
-					function DropdownFunctions:IsOpen()
-						return dropped or Settings.Lazy == true and db
-					end
-					DropdownFunctions:UpdateSelection(Settings.Default or {}, true)
 					registerElement(Settings.Name, dropdown)
 
 					if Flag then
 						MacLib.Options[Flag] = DropdownFunctions
 					end
 
-					for key, method in pairs(DropdownFunctions) do
-						if type(method) == "function" then DropdownFunctions[key] = UIThread.callback(method) end
-					end
 					return DropdownFunctions
 				end
 
@@ -6737,33 +6613,33 @@ end]]
 						UpdateRingFromHSV(hue, saturation)
 					end
 
-					wheel.InputBegan:Connect(UIThread.callback(function(input)
+					wheel.InputBegan:Connect(function(input)
 						if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 							WheelDown = true
 							UpdateRing(Mouse.X, Mouse.Y)
 						end
-					end))
+					end)
 
-					slider.InputBegan:Connect(UIThread.callback(function(input)
+					slider.InputBegan:Connect(function(input)
 						if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 							SlideDown = true
 							UpdateSlide(Mouse.X)
 						end
-					end))
+					end)
 
-					slider.InputEnded:Connect(UIThread.callback(function(input)
+					slider.InputEnded:Connect(function(input)
 						if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 							SlideDown = false
 						end
-					end))
+					end)
 
-					wheel.InputEnded:Connect(UIThread.callback(function(input)
+					wheel.InputEnded:Connect(function(input)
 						if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 							WheelDown = false
 						end
-					end))
+					end)
 
-					UserInputService.InputChanged:Connect(UIThread.callback(function(input)
+					UserInputService.InputChanged:Connect(function(input)
 						if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 							if SlideDown then
 								UpdateSlide(Mouse.X)
@@ -6771,7 +6647,7 @@ end]]
 								UpdateRing(Mouse.X, Mouse.Y)
 							end
 						end
-					end))
+					end)
 
 					local function onFocusEnter(instance)
 						local placeholder = instance.Text
@@ -6779,27 +6655,27 @@ end]]
 						instance.PlaceholderText = placeholder
 					end
 
-					modifierInputs.Hex.FocusLost:Connect(UIThread.callback(updateFromHex))
-					modifierInputs.Red.FocusLost:Connect(UIThread.callback(updateFromRGB))
-					modifierInputs.Green.FocusLost:Connect(UIThread.callback(updateFromRGB))
-					modifierInputs.Blue.FocusLost:Connect(UIThread.callback(updateFromRGB))
-					modifierInputs.Alpha.FocusLost:Connect(UIThread.callback(update))
+					modifierInputs.Hex.FocusLost:Connect(updateFromHex)
+					modifierInputs.Red.FocusLost:Connect(updateFromRGB)
+					modifierInputs.Green.FocusLost:Connect(updateFromRGB)
+					modifierInputs.Blue.FocusLost:Connect(updateFromRGB)
+					modifierInputs.Alpha.FocusLost:Connect(update)
 
-					modifierInputs.Hex.Focused:Connect(UIThread.callback(function()
+					modifierInputs.Hex.Focused:Connect(function()
 						onFocusEnter(modifierInputs.Hex)
-					end))
-					modifierInputs.Red.Focused:Connect(UIThread.callback(function()
+					end)
+					modifierInputs.Red.Focused:Connect(function()
 						onFocusEnter(modifierInputs.Red)
-					end))
-					modifierInputs.Green.Focused:Connect(UIThread.callback(function()
+					end)
+					modifierInputs.Green.Focused:Connect(function()
 						onFocusEnter(modifierInputs.Green)
-					end))
-					modifierInputs.Blue.Focused:Connect(UIThread.callback(function()
+					end)
+					modifierInputs.Blue.Focused:Connect(function()
 						onFocusEnter(modifierInputs.Blue)
-					end))
-					modifierInputs.Alpha.Focused:Connect(UIThread.callback(function()
+					end)
+					modifierInputs.Alpha.Focused:Connect(function()
 						onFocusEnter(modifierInputs.Alpha)
-					end))
+					end)
 
 					local function makeCanvas()
 						local ColorPickerCanvas = Instance.new("CanvasGroup")
@@ -6848,10 +6724,10 @@ end]]
 						transition(false)
 					end
 
-					interact.MouseButton1Click:Connect(UIThread.callback(colorpickerIn))
+					interact.MouseButton1Click:Connect(colorpickerIn)
 
-					cancel.MouseButton1Click:Connect(UIThread.callback(colorpickerOut))
-					confirm.MouseButton1Click:Connect(UIThread.callback(function()
+					cancel.MouseButton1Click:Connect(colorpickerOut)
+					confirm.MouseButton1Click:Connect(function()
 						colorpickerOut()
 						local c = fromHSV(hue, saturation, value)
 						ColorpickerFunctions.Color = Color3.fromRGB(c.r * 255, c.g * 255, c.b * 255)
@@ -6868,7 +6744,7 @@ end]]
 								ColorpickerFunctions.Settings.Callback(ColorpickerFunctions.Color, isAlpha and ColorpickerFunctions.Alpha)
 							end)
 						end
-					end))
+					end)
 
 					updateFromSettings()
 
@@ -7238,9 +7114,9 @@ end]]
 
 			tabContext.selectFunc = function() SelectCurrentTab(true) end
 
-			tabSwitcher.MouseButton1Click:Connect(UIThread.callback(function()
+			tabSwitcher.MouseButton1Click:Connect(function()
 				SelectCurrentTab()
-			end))
+			end)
 
 			function TabFunctions:Select()
 				SelectCurrentTab()
@@ -7388,7 +7264,13 @@ end]]
 
 	local _isLoadingUISettings = false
 
-	local function CaptureUISettings()
+	local function SaveGlobalUISettings()
+		if _isLoadingUISettings then return end
+		if isStudio or type(writefile) ~= "function" then return false end
+		if type(isfolder) == "function" and type(makefolder) == "function" then
+			local ok, exists = pcall(isfolder, "LixHub")
+			if ok and not exists then pcall(makefolder, "LixHub") end
+		end
 		local data = { objects = {}, customThemes = ThemeEditor.writeThemes(appearance.custom) }
 		if appearance.draftEdited then
 			data.activeAppearance = ThemeEditor.writeTheme(appearance.draft)
@@ -7430,24 +7312,6 @@ end]]
 		if opt and not disableAutoExecute then table.insert(data.objects, { type="Toggle", flag="__maclib_autoexecute", state=opt.State or false }) end
 		opt = MacLib.Options["__maclib_autorejoin"]
 		if opt then table.insert(data.objects, { type="Toggle", flag="__maclib_autorejoin", state=opt.State or false }) end
-		return data
-	end
-
-	function WindowFunctions:GetUISettings()
-		return CaptureUISettings()
-	end
-
-	local function SaveGlobalUISettings()
-		if _isLoadingUISettings then return end
-		local data = CaptureUISettings()
-		if type(Settings.OnUISettingsChanged) == "function" then
-			Settings.OnUISettingsChanged(data)
-		end
-		if isStudio or type(writefile) ~= "function" then return false end
-		if type(isfolder) == "function" and type(makefolder) == "function" then
-			local ok, exists = pcall(isfolder, "LixHub")
-			if ok and not exists then pcall(makefolder, "LixHub") end
-		end
 		local ok, encoded = pcall(HttpService.JSONEncode, HttpService, data)
 		if not ok then return false end
 		local saved, result = pcall(writefile, GLOBAL_UI_PATH, encoded)
@@ -7457,16 +7321,12 @@ end]]
 	appearance.persistUI = SaveGlobalUISettings
 
 	local function LoadGlobalUISettings()
-		local decoded = Settings.UISettings
-		if type(decoded) ~= "table" then
-			if type(readfile) ~= "function" then return end
-			local raw
-			local readOk = pcall(function() raw = readfile(GLOBAL_UI_PATH) end)
-			if not readOk or type(raw) ~= "string" or raw == "" then return end
-			local ok, data = pcall(HttpService.JSONDecode, HttpService, raw)
-			if not ok or type(data) ~= "table" then return end
-			decoded = data
-		end
+		if type(readfile) ~= "function" then return end
+		local raw
+		local readOk = pcall(function() raw = readfile(GLOBAL_UI_PATH) end)
+		if not readOk or type(raw) ~= "string" or raw == "" then return end
+		local ok, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
+		if not ok or type(decoded) ~= "table" then return end
 		if type(decoded.windowSize) == "table" then
 			local width, height = tonumber(decoded.windowSize.width), tonumber(decoded.windowSize.height)
 			if width and width == width and height and height == height then
@@ -8038,12 +7898,12 @@ end]]
 		style()
 
 		if interactable then
-			interactable.MouseButton1Click:Connect(UIThread.callback(function()
+			interactable.MouseButton1Click:Connect(function()
 				NotificationFunctions:Cancel()
 				if Settings.Callback then
 					task.spawn(Settings.Callback)
 				end
-			end))
+			end)
 		end
 
 		local AnimateNotification = task.spawn(function()
@@ -8313,21 +8173,21 @@ end]]
 				end
 			end
 
-			button.MouseButton1Click:Connect(UIThread.callback(function()
+			button.MouseButton1Click:Connect(function()
 				if dialogCanvas.GroupTransparency ~= 0 then return end
 				if v.Callback then
 					v.Callback()
 				end
 
 				dialogOut()
-			end))
+			end)
 
-			button.MouseEnter:Connect(UIThread.callback(function()
+			button.MouseEnter:Connect(function()
 				ChangeState("Hover")
-			end))
-			button.MouseLeave:Connect(UIThread.callback(function()
+			end)
+			button.MouseLeave:Connect(function()
 				ChangeState("Idle")
-			end))
+			end)
 		end
 
 		dialogIn()
@@ -8409,17 +8269,17 @@ end]]
 		WindowFunctions:SetState(not WindowFunctions:GetState())
 	end
 
-	UserInputService.InputEnded:Connect(UIThread.callback(function(inp, gpe)
+	UserInputService.InputEnded:Connect(function(inp, gpe)
 		if gpe then return end
 		if inp.KeyCode == MenuKeybind then
 			ToggleMenu()
 		end
-	end))
+	end)
 
-	minimize.MouseButton1Click:Connect(UIThread.callback(ToggleMenu))
+	minimize.MouseButton1Click:Connect(ToggleMenu)
 
-	lixLogo.MouseButton1Click:Connect(UIThread.callback(ToggleMenu))
-	exit.MouseButton1Click:Connect(UIThread.callback(function()
+	lixLogo.MouseButton1Click:Connect(ToggleMenu)
+	exit.MouseButton1Click:Connect(function()
 		WindowFunctions:Dialog({
 			Title = Settings.Title,
 			Description = "Are you sure you want to exit the menu? You will lose any unsaved configurations.",
@@ -8435,7 +8295,7 @@ end]]
 				}
 			}
 		})
-	end))
+	end)
 
 	function WindowFunctions:SetKeybind(Keycode)
 		MenuKeybind = Keycode
@@ -8655,7 +8515,7 @@ end]]
 	end
 
 	updateTimer()
-	_keyTimerConn = RunService.Heartbeat:Connect(UIThread.callback(updateTimer))
+	_keyTimerConn = RunService.Heartbeat:Connect(updateTimer)
 	end
 	function WindowFunctions:GetKeyTimer()
 		return _lastKeyExpiresAt, _lastKeyTier
@@ -8935,9 +8795,9 @@ end]]
 			pcall(function() guiParent = game:GetService("CoreGui") end)
 		end
 		compactGui.Parent = guiParent
-		macLib.Destroying:Connect(UIThread.callback(function()
+		macLib.Destroying:Connect(function()
 			if compactGui then compactGui:Destroy() end
-		end))
+		end)
 
 		local circleToggle = Instance.new("ImageButton")
 		circleToggle.Name = "CircleToggle"
@@ -9004,14 +8864,14 @@ end]]
 		end
 
 		WindowFunctions._ClampCircleToggle = bindOverlayDrag(circleToggle, "circle", ToggleMenu)
-		circleToggle.MouseEnter:Connect(UIThread.callback(function()
+		circleToggle.MouseEnter:Connect(function()
 			ThemeEditor.animate(appearance, circleStroke, TweenInfo.new(0.13), {Thickness = 3, Transparency = 0})
 			ThemeEditor.animate(appearance, circleIcon, TweenInfo.new(0.13), {Size = UDim2.fromScale(0.83, 0.83)})
-		end))
-		circleToggle.MouseLeave:Connect(UIThread.callback(function()
+		end)
+		circleToggle.MouseLeave:Connect(function()
 			ThemeEditor.animate(appearance, circleStroke, TweenInfo.new(0.13), {Thickness = 2, Transparency = 0.14})
 			ThemeEditor.animate(appearance, circleIcon, TweenInfo.new(0.13), {Size = UDim2.fromScale(0.77, 0.77)})
-		end))
+		end)
 		WindowFunctions.LogoToggleButton = circleToggle
 
 		local compactBar = ThemeEditor.frame(compactGui, "Watermark", 9)
@@ -9075,7 +8935,7 @@ end]]
 			end
 			if not compactBar.Visible then return end
 			local frames, elapsed = 0, 0
-			sample = RunService.RenderStepped:Connect(UIThread.callback(function(deltaTime)
+			sample = RunService.RenderStepped:Connect(function(deltaTime)
 				frames += 1
 				elapsed += deltaTime
 				if elapsed < 0.5 then return end
@@ -9085,11 +8945,11 @@ end]]
 				local time = DateTime.now():FormatLocalTime("HH:mm", "en-us")
 				stats.Text = string.format("%d FPS  ·  %s ms  ·  %s", fps, latency, time)
 				frames, elapsed = 0, 0
-			end))
+			end)
 		end
-		compactGui.Destroying:Connect(UIThread.callback(function()
+		compactGui.Destroying:Connect(function()
 			if sample then sample:Disconnect() end
-		end))
+		end)
 		appearance.paintOverlay()
 		appearance.showWatermark()
 
@@ -9099,10 +8959,10 @@ end]]
 
 	local camera = Workspace and Workspace.CurrentCamera
 	if camera then
-		_viewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(UIThread.callback(function()
+		_viewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
 			applyAutomaticScale()
 			task.defer(clampWindowToViewport)
-		end))
+		end)
 	end
 
 	return WindowFunctions
