@@ -346,7 +346,7 @@ task.spawn(function()
 	lucide.pending = {}
 end)
 
-local function GetGui()
+local function GetGui(preferredParent)
 	local GUI_NAME = "__MacLibGui"
 	local function destroyExisting(parent)
 		if not parent then return end
@@ -377,8 +377,15 @@ local function GetGui()
 			return pg
 		end },
 	}
+	-- An explicit PlayerGui parent avoids protected CoreGui/hidden-GUI access
+	-- requirements for callers whose input threads only have game UI access.
+	local playerGuiParent = typeof(preferredParent) == "Instance" and preferredParent:IsA("PlayerGui")
+	if playerGuiParent then
+		parentCandidates = {{ "PlayerGui", function() return preferredParent end }}
+	end
 
 	pcall(function()
+		if playerGuiParent then return end
 		if syn and typeof(syn.protect_gui) == "function" then
 			syn.protect_gui(newGui)
 		elseif typeof(protectgui) == "function" then
@@ -2254,7 +2261,7 @@ end]]
 
 	local theme = resolveTheme(Settings)
 
-	local macLib = GetGui()
+	local macLib = GetGui(Settings.GuiParent)
 
 	local notifications = Instance.new("Frame")
 	notifications.Name = "Notifications"
