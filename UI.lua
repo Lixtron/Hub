@@ -579,6 +579,93 @@ function ThemeEditor.writeThemes(themes)
 	return data
 end
 
+function ThemeEditor.shareName(value)
+	local name = type(value) == "string" and value:match("^%s*(.-)%s*$") or "Shared Theme"
+	name = name:gsub("[^%w _%-]", ""):sub(1, 24)
+	if name == "" then name = "Shared Theme" end
+	if not ThemeEditor.cleanName(name) then name = name:sub(1, 17) .. " Shared" end
+	return name
+end
+
+function ThemeEditor.readShared(text)
+	if type(text) ~= "string" then return nil, "Paste theme JSON or a public file link." end
+	text = text:match("^%s*(.-)%s*$")
+	local url = text:match("^%[[^%]]*%]%((https?://.-)%)$") or text:match("^<(https?://.-)>$") or text
+	if url:match("^https?://") then
+		url = url:gsub("\\&", "&"):gsub("&amp;", "&")
+		if #url > 4096 or url:find("[%s%c]") then return nil, "That file link is invalid." end
+		local owner, repository, path = url:match("^https?://github%.com/([^/]+)/([^/]+)/blob/(.+)$")
+		if not path then owner, repository, path = url:match("^https?://github%.com/([^/]+)/([^/]+)/raw/(.+)$") end
+		if path then url = "https://raw.githubusercontent.com/" .. owner .. "/" .. repository .. "/" .. path end
+		local user, gist = url:match("^https?://gist%.github%.com/([^/]+)/([%w]+)/*$")
+		if gist then url = "https://gist.githubusercontent.com/" .. user .. "/" .. gist .. "/raw" end
+		local sender = request or http_request or (syn and syn.request) or (http and http.request)
+		local ok, response
+		if type(sender) == "function" then
+			ok, response = pcall(sender, {Url = url, Method = "GET", Timeout = 20})
+			local code = ok and type(response) == "table" and tonumber(response.StatusCode or response.Status)
+			if not code or code < 200 or code >= 300 or response.Success == false or type(response.Body) ~= "string" then
+				return nil, "Couldn't download that theme. Renew expired Discord links and use the file's download URL."
+			end
+			text = response.Body
+		else
+			ok, response = pcall(function() return game:HttpGet(url) end)
+			if not ok or type(response) ~= "string" then return nil, "Couldn't download that theme." end
+			text = response
+		end
+	end
+	if #text > 65536 then return nil, "The theme file is too large (64 KB maximum)." end
+	text = text:gsub("^\239\187\191", ""):match("^%s*(.-)%s*$")
+	text = text:match("^```[%w_-]*%s*\n(.-)\n```$") or text
+	local ok, data = pcall(HttpService.JSONDecode, HttpService, text)
+	if not ok or type(data) ~= "table" or data.Type ~= "LixHubTheme" or data.Version ~= 1
+		or type(data.Name) ~= "string" or not ThemeEditor.readTheme(data.Theme) then
+		return nil, "That isn't a supported LixHub theme file."
+	end
+	return data
+end
+
+function ThemeEditor.buildSharing(section, state, window)
+	local function notify(message) window:Notify({Title = "Themes", Description = message, Duration = 5}) end
+	local busy = false
+	section:Label({Text = "Save named presets in Theme Workshop. Sharing exports your current appearance, including wallpaper and weather."})
+	section:Button({Name = "Export Theme (Copy JSON)", Callback = function()
+		local json, reason = window:ExportTheme()
+		if not json then notify(reason); return end
+		local copy = setclipboard or toclipboard
+		if type(copy) ~= "function" then notify("Clipboard access is unavailable."); return end
+		local ok = pcall(copy, json)
+		notify(ok and "Theme JSON copied." or "Couldn't copy the theme.")
+	end})
+	section:Button({Name = "Export Theme via Webhook", Callback = function()
+		if busy then return end
+		local json, reason = window:ExportTheme()
+		if not json then notify(reason); return end
+		if type(state.shareExporter) ~= "function" then notify("This script hasn't connected theme webhook export."); return end
+		busy = true
+		task.spawn(function()
+			local ok, sent, message = pcall(state.shareExporter, ThemeEditor.shareName(state.selected), json)
+			busy = false
+			if not state.base.Parent then return end
+			notify(ok and sent and "Theme file sent to your webhook." or ok and message or "Couldn't export the theme.")
+		end)
+	end})
+	local input = section:Input({Name = "Import Theme JSON or Link", Placeholder = "Paste JSON or a file download link", CharacterLimit = 65536})
+	section:Button({Name = "Import Theme", Callback = function()
+		if busy then return end
+		local text = input:GetInput()
+		busy = true
+		task.spawn(function()
+			local ok, data, reason = pcall(ThemeEditor.readShared, text)
+			if not state.base.Parent then busy = false; return end
+			if not ok or not data then busy = false; notify(ok and reason or "Couldn't read that theme."); return end
+			local imported, message = window:ImportTheme(data)
+			busy = false
+			notify(imported and ("Imported " .. imported .. ".") or message)
+		end)
+	end})
+end
+
 function ThemeEditor.isGlobalFlag(flag)
 	return type(flag) == "string" and flag:sub(1, 9) == "__maclib_"
 end
@@ -7566,6 +7653,41 @@ end]]
 			or (type(Settings.Theme) ~= "table" and "Dark" or nil)
 		appearance.draft = ThemeEditor.makeDraft(theme)
 
+		function WindowFunctions:SetThemeShareHandler(exporter)
+			appearance.shareExporter = type(exporter) == "function" and exporter or nil
+		end
+		function WindowFunctions:ExportTheme(name)
+			if appearance.pendingWallpaper or appearance.pendingIcon or appearance.pendingWeatherIcon then return nil, "Wait for the theme images to load." end
+			local data = {Type = "LixHubTheme", Version = 1, Name = ThemeEditor.shareName(name or appearance.selected),
+				Theme = ThemeEditor.writeTheme(ThemeEditor.preview(appearance.draft))}
+			local ok, json = pcall(HttpService.JSONEncode, HttpService, data)
+			if not ok then return nil, "Couldn't encode the theme." end
+			return json
+		end
+		function WindowFunctions:ImportTheme(data)
+			if type(data) ~= "table" or data.Type ~= "LixHubTheme" or data.Version ~= 1 then return nil, "Unsupported theme format." end
+			local imported = ThemeEditor.readTheme(data.Theme)
+			if not imported or type(data.Name) ~= "string" then return nil, "Invalid theme appearance." end
+			local count, used = 0, {}
+			for name in pairs(appearance.custom) do count += 1; used[name:lower()] = true end
+			if count >= 32 then return nil, "Delete a saved theme to make room for another." end
+			local base = ThemeEditor.shareName(data.Name)
+			local name, suffix = base, 1
+			while used[name:lower()] do suffix += 1; name = base:sub(1, 20) .. " " .. suffix end
+			if appearance.draftSave then task.cancel(appearance.draftSave); appearance.draftSave = nil end
+			appearance.pendingWallpaper, appearance.pendingIcon, appearance.pendingWeatherIcon = nil, nil, nil
+			appearance.custom[name], appearance.selected, appearance.draftEdited = imported, name, nil
+			appearance.draft = ThemeEditor.makeDraft(imported)
+			WindowFunctions:SetTheme(imported)
+			appearance.updatingDropdown = true
+			ThemeEditor.refreshOptions(appearance); appearance.dropdown:UpdateSelection(name)
+			appearance.updatingDropdown = false
+			if appearance.refreshEditor then appearance.refreshEditor() end
+			if appearance.refreshWeather then appearance.refreshWeather() end
+			if not SaveGlobalUISettings() then return nil, "Theme applied, but couldn't save it to this device." end
+			return name
+		end
+
 		local tg = WindowFunctions:TabGroup()
 		local settingsTab = tg:Tab({ Name = "UI Settings", Icon = "settings" })
 		settingsTabFunctions = settingsTab
@@ -7601,6 +7723,7 @@ end]]
 			end,
 		}, "__maclib_theme")
 		appearance.dropdown.IgnoreConfig = true
+		ThemeEditor.buildSharing(settingsTab:Section({Name = "Theme Sharing", Side = "Left", Collapsible = true}), appearance, WindowFunctions)
 
 		do
 			local editor
