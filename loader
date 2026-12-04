@@ -54,6 +54,11 @@ local scripts = {
 		ffa = false,
 		script_id = "237f8326edeeb01549c83d1205685bf7",
 	},
+	[33820338] = {
+		name = "Anime Reborn",
+		ffa = false,
+		script_id = "eaf998394552ddb235fe3593ba0c02df",
+	},
 }
 
 local current = scripts[game.CreatorId]
