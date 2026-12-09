@@ -13,8 +13,8 @@ local StarterGui = game:GetService("StarterGui")
 local scripts = {
 	[33861560] = {
 		name = "Universal Tower Defense",
-		ffa = true,
-		url = "https://api.luarmor.net/files/v4/loaders/7b964728f0872ba471d90063958fc028.lua",
+		ffa = false,
+		script_id = "c222653f259069cd51cb6c5dcb67af09",
 	},
 
 	[9190691] = {
