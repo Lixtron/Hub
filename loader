@@ -59,6 +59,11 @@ local scripts = {
 		ffa = false,
 		script_id = "eaf998394552ddb235fe3593ba0c02df",
 	},
+	[34931713] = {
+		name = "Meme Defense",
+		ffa = false,
+		script_id = "ff40962b59651e781dac1b8fae371038",
+	},
 }
 
 local current = scripts[game.CreatorId]
