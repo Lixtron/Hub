@@ -64,6 +64,11 @@ local scripts = {
 		ffa = false,
 		script_id = "ff40962b59651e781dac1b8fae371038",
 	},
+	[14061029] = {
+		name = "Reverse Tower Defense",
+		ffa = false,
+		script_id = "ff023eb9e914007878fa5b174587294c",
+	},
 }
 
 local current = scripts[game.CreatorId]
