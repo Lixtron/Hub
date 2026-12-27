@@ -69,6 +69,11 @@ local scripts = {
 		ffa = false,
 		script_id = "ff023eb9e914007878fa5b174587294c",
 	},
+	[10749844] = {
+		name = "Anime Guardians X",
+		ffa = false,
+		script_id = "005a855dac2b608e009a23b0a4376c73",
+	},
 }
 
 local current = scripts[game.CreatorId]
