@@ -32,7 +32,7 @@ local scripts = {
 	[35929511] = {
 		name = "Anime Expeditions",
 		ffa = false,
-		script_id = "ed4e6fa2c50ca4ea890bedf40fc647f2",
+		script_id = "1377565bf40ccbe1e2708949372963ab",
 	},
 	[111457579] = {
 		name = "Anime Origins",
